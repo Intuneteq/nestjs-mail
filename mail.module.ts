@@ -12,6 +12,7 @@ import { SesMailStrategy } from './strategies/ses.service'
 import { MailgunMailStrategy } from './strategies/mailgun.service'
 import { MailQueueConsumer } from './queue/queue-consumer.service'
 import { MailQueueService } from './queue/queue.service'
+import { QueueRegistry } from 'queue/registry'
 
 @Module({})
 export class MailModule {
