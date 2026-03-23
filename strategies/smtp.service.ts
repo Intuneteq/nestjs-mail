@@ -56,7 +56,7 @@ export class SmtpMailStrategy implements MailStrategy {
    * Passes optional queue options from the client configuration.
    */
   async queue(mail: Mailable) {
-    await this.mailQueue.dispatch('smtp', mail, this.options.queueOptions)
+    await this.mailQueue.dispatch('smtp', mail, this.options.queueOptions, this.options.jobName)
   }
 
   /**

@@ -14,13 +14,23 @@ export interface MailModuleOptions {
   from: MailAddress
   clients: MailClientsMap
   default: keyof MailClientsMap
+  queue?: MailQueueModuleOptions
 }
 
 /**
  * Optional queue configuration for job-based email sending.
  */
 export interface QueueConfig {
+  jobName?: string
   queueOptions?: JobsOptions
+}
+
+/**
+ * Optional module-level queue configuration.
+ */
+export interface MailQueueModuleOptions {
+  name?: string
+  defaultJobName?: string
 }
 
 /**

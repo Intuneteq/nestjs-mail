@@ -18,6 +18,7 @@ import { MailGunMessage } from '../interface/messages.interface'
 @Injectable()
 export class MailgunMailStrategy implements MailStrategy {
   private mailgun: ReturnType<Mailgun['client']>
+  private config: MailgunMailOptions
   private domain: string
   public from: MailAddress
 
@@ -45,6 +46,7 @@ export class MailgunMailStrategy implements MailStrategy {
       username: 'api',
       key: options.apiKey
     })
+    this.config = options
 
     return this
   }
@@ -73,7 +75,7 @@ export class MailgunMailStrategy implements MailStrategy {
    * Queue a Mailable to be sent later using the MailQueueProducer.
    */
   async queue(mail: Mailable): Promise<void> {
-    await this.mailQueue.dispatch('mailgun', mail)
+    await this.mailQueue.dispatch('mailgun', mail, this.config?.queueOptions, this.config?.jobName)
   }
 
   /**

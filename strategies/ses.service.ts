@@ -16,6 +16,7 @@ import { SesMessage } from '../interface/messages.interface'
 @Injectable()
 export class SesMailStrategy implements MailStrategy {
   private ses: SESv2Client
+  private config: SesMailOptions
   public from: MailAddress
 
   constructor(private readonly mailQueue: MailQueueProducer, @Inject(CONFIG_OPTIONS) protected options: MailModuleOptions) {
@@ -58,7 +59,7 @@ export class SesMailStrategy implements MailStrategy {
    * Queue a Mailable for later sending using the MailQueueProducer.
    */
   async queue(mail: Mailable) {
-    await this.mailQueue.dispatch('ses', mail)
+    await this.mailQueue.dispatch('ses', mail, this.config?.queueOptions, this.config?.jobName)
   }
 
   /**
@@ -77,6 +78,7 @@ export class SesMailStrategy implements MailStrategy {
         secretAccessKey: options.secretAccessKey
       }
     })
+    this.config = options
 
     return this
   }

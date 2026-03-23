@@ -1,12 +1,11 @@
 import { JobsOptions, Queue } from 'bullmq'
-import { InjectQueue } from '@nestjs/bullmq'
 import { Inject, Injectable } from '@nestjs/common'
 
 import { Mailable } from '../mailables/mailable'
 import { CONFIG_OPTIONS } from '../entities/config'
 import { MailQueuePayload } from '../interface/queue.interface'
 import { MailModuleOptions, MailTransporter } from '../interface/config.interface'
-import { QueueJobsRegistry, QueueRegistry } from './registry'
+import { DEFAULT_MAIL_JOB_NAME, MAIL_QUEUE } from './registry'
 
 @Injectable()
 export class MailQueueProducer {
@@ -21,16 +20,16 @@ export class MailQueueProducer {
   }
 
   constructor(
-    @InjectQueue(QueueRegistry.MAIL) private readonly queue: Queue<MailQueuePayload>,
+    @Inject(MAIL_QUEUE) private readonly queue: Queue<MailQueuePayload>,
     @Inject(CONFIG_OPTIONS) private readonly options: MailModuleOptions
   ) {}
 
   /**
    * Dispatch a mail job to the queue.
    */
-  async dispatch(transporter: MailTransporter, mail: Mailable, options?: JobsOptions) {
+  async dispatch(transporter: MailTransporter, mail: Mailable, options?: JobsOptions, jobName?: string) {
     const payload = this.createPayload(transporter, mail)
-    await this.queue.add(QueueJobsRegistry.MAIL.SEND_MAIL, payload, { ...this.defaultJobOptions, ...options })
+    await this.queue.add(this.resolveJobName(jobName), payload, { ...this.defaultJobOptions, ...options })
   }
 
   /**
@@ -47,5 +46,9 @@ export class MailQueueProducer {
     if (!generator) throw new Error(`Unsupported mail transporter: ${transporter}`)
 
     return generator()
+  }
+
+  private resolveJobName(jobName?: string): string {
+    return jobName || this.options.queue?.defaultJobName || DEFAULT_MAIL_JOB_NAME
   }
 }

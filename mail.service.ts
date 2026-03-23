@@ -58,7 +58,7 @@ export class MailService implements IMailService {
    */
   async queue(mail: Mailable): Promise<void> {
     const options = this.clients[this.default]
-    await this.mailQueue.dispatch(options.transport, mail, options.queueOptions)
+    await this.mailQueue.dispatch(options.transport, mail, options.queueOptions, options.jobName)
   }
 
   /**

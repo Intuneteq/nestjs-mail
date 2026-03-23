@@ -52,7 +52,7 @@ MAILGUN_DOMAIN=mg.example.com
 #### Synchronous Configuration
 
 ```ts
-import { MailModule } from './services/mail/mail.module'
+import { MailModule } from '@intune/nestjs/mail'
 import mailConfig from './config/mail.config'
 
 @Module({
@@ -66,12 +66,52 @@ export class AppModule {}
 #### Asynchronous Configuration
 
 ```ts
-import { MailModule } from './services/mail/mail.module'
+import { MailModule } from '@intune/nestjs/mail'
 import { mailConfigAsync } from './config/mail.config'
 
 @Module({
   imports: [
     MailModule.registerAsync(mailConfigAsync)
+  ]
+})
+export class AppModule {}
+```
+
+#### Queue Configuration
+
+If you want to queue emails, configure the queue at the module level and optionally set a job name per mail client.
+
+```ts
+import { MailModule } from '@intune/nestjs/mail'
+
+@Module({
+  imports: [
+    MailModule.register({
+      from: {
+        address: 'hello@example.com',
+        name: 'Example App'
+      },
+      default: 'primary',
+      queue: {
+        name: 'notifications',
+        defaultJobName: 'send-mail'
+      },
+      clients: {
+        primary: {
+          transport: 'smtp',
+          host: 'smtp.example.com',
+          port: 587,
+          auth: {
+            user: 'username',
+            pass: 'password'
+          },
+          jobName: 'send-transactional-mail',
+          queueOptions: {
+            attempts: 5
+          }
+        }
+      }
+    })
   ]
 })
 export class AppModule {}
@@ -84,9 +124,8 @@ export class AppModule {}
 ### Sending an Email Directly
 
 ```ts
-import { MailService } from './services/mail/mail.service'
 import { Injectable } from '@nestjs/common'
-import { Mailable } from './services/mail/mailables/mailable'
+import { MailService, Mailable } from '@intune/nestjs/mail'
 
 @Injectable()
 export class ExampleService {
@@ -103,6 +142,12 @@ export class ExampleService {
 ```ts
 await this.mailService.queue(mail)
 ```
+
+The job name is resolved in this order:
+
+* `client.jobName`
+* `queue.defaultJobName`
+* built-in fallback: `SEND_MAIL`
 
 ### Sending via a Specific Client
 
@@ -125,9 +170,7 @@ Mailables are reusable email templates. Each mailable must implement:
 Example:
 
 ```ts
-import { Mailable } from './services/mail/mailables/mailable'
-import { Content } from './services/mail/mailables/content'
-import { Envelope } from './services/mail/mailables/envelope'
+import { Content, Envelope, Mailable } from '@intune/nestjs/mail'
 
 export class WelcomeEmail extends Mailable {
   constructor(private readonly user: any) { super() }
@@ -169,11 +212,145 @@ All strategies implement:
 
 ## Queue System
 
-Uses **BullMQ** with a dedicated `MAIL` queue:
+The library gives you the producer and the default processing logic, but your application owns the concrete BullMQ consumer.
 
-* **MailQueueProducer** – Dispatch mail to the queue
-* **MailQueueConsumer** – Processes queued mails
-* **MailQueueService** – Handles mail sending from the queue
+### 1. Configure BullMQ in Your App
+
+This package does not create the Redis connection for BullMQ. Configure BullMQ in your app as usual.
+
+```ts
+import { Module } from '@nestjs/common'
+import { BullModule } from '@nestjs/bullmq'
+import { MailModule } from '@intune/nestjs/mail'
+
+@Module({
+  imports: [
+    BullModule.forRoot({
+      connection: {
+        host: '127.0.0.1',
+        port: 6379
+      }
+    }),
+    MailModule.register({
+      from: {
+        address: 'hello@example.com',
+        name: 'Example App'
+      },
+      default: 'primary',
+      queue: {
+        name: 'notifications',
+        defaultJobName: 'send-mail'
+      },
+      clients: {
+        primary: {
+          transport: 'smtp',
+          host: 'smtp.example.com',
+          port: 587,
+          auth: {
+            user: 'username',
+            pass: 'password'
+          }
+        }
+      }
+    })
+  ]
+})
+export class AppModule {}
+```
+
+### 2. Queue Mail from Your Service
+
+Use `mailService.queue(...)` to enqueue a mailable with the default mail client.
+
+```ts
+import { Injectable } from '@nestjs/common'
+import { MailService } from '@intune/nestjs/mail'
+import { WelcomeEmail } from './mail/welcome.email'
+
+@Injectable()
+export class UsersService {
+  constructor(private readonly mailService: MailService) {}
+
+  async sendWelcomeEmail(user: { email: string; name: string }) {
+    await this.mailService.queue(new WelcomeEmail(user))
+  }
+}
+```
+
+If you want to queue against a specific client, use `getTransporter(...)` and call `queue(...)` on that strategy.
+
+```ts
+const transporter = this.mailService.getTransporter('primary')
+await transporter.queue(mail)
+```
+
+### 3. Create a Consumer in Your App
+
+Extend `AbstractMailQueueConsumer`, then attach the queue metadata with `@Processor(...)` in your application.
+
+```ts
+import { OnWorkerEvent, Processor } from '@nestjs/bullmq'
+import { Job } from 'bullmq'
+import { AbstractMailQueueConsumer, MailQueueService } from '@intune/nestjs/mail'
+
+@Processor('notifications')
+export class AppMailConsumer extends AbstractMailQueueConsumer {
+  constructor(mailQueueService: MailQueueService) {
+    super(mailQueueService)
+  }
+
+  @OnWorkerEvent('completed')
+  onCompleted(job: Job) {
+    console.log(`Mail job completed: ${job.id}`)
+  }
+
+  @OnWorkerEvent('failed')
+  onFailed(job: Job | undefined, error: Error) {
+    console.error(`Mail job failed: ${job?.id}`, error.message)
+  }
+}
+```
+
+Register the consumer in a module:
+
+```ts
+import { Module } from '@nestjs/common'
+import { AppMailConsumer } from './queues/app-mail.consumer'
+
+@Module({
+  providers: [AppMailConsumer]
+})
+export class QueueWorkersModule {}
+```
+
+### 4. Override `process(...)` When You Need Custom Behavior
+
+The base consumer already knows how to send the queued mail payload through `MailQueueService`. Override `process(...)` only when you need extra workflow around the default behaviour.
+
+```ts
+import { Processor } from '@nestjs/bullmq'
+import { Job } from 'bullmq'
+import { AbstractMailQueueConsumer, MailQueuePayload, MailQueueService } from '@intune/nestjs/mail'
+
+@Processor('notifications')
+export class CustomMailConsumer extends AbstractMailQueueConsumer {
+  constructor(mailQueueService: MailQueueService) {
+    super(mailQueueService)
+  }
+
+  async process(job: Job<MailQueuePayload>) {
+    console.log(`Processing mail job: ${job.name}`)
+    return super.process(job)
+  }
+}
+```
+
+### How It Fits Together
+
+* `MailModule` registers the producer against your configured queue name.
+* `MailService.queue(...)` pushes a mail payload into that queue.
+* Your app provides the concrete `@Processor(...)` consumer class.
+* `AbstractMailQueueConsumer` gives you the default mail-sending `process()` implementation.
 
 ---
 
